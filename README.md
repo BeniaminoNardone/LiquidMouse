@@ -43,6 +43,12 @@ To make the cursor precise over buttons too, click **Open System Settings** unde
 on in the Accessibility list. It only asks what kind of element is under the pointer, never what it contains
 ([Privacy](PRIVACY.md)).
 
+**Picking colors.** LiquidMouse steps aside when Digital Color Meter is in front or it detects the macOS
+eyedropper. It asks macOS to exclude the cursor from screenshots. During screen recording or sharing,
+the cursor stays visible with a tiny transparent spot at the tip. Hold still for a moment before sampling.
+If your picker averages several pixels, freezes the screen or includes the cursor, right-click the menu
+bar drop before opening the picker. Right-click again to resume.
+
 To update, quit LiquidMouse and replace the copy in Applications; settings are kept. If buttons are no longer
 recognized afterwards, remove LiquidMouse from the Accessibility list and add it again, or reset its permission:
 
@@ -82,7 +88,7 @@ if a macOS update removes them, instead of breaking the app:
 | `CGSCurrentCursorSeed` | Know the moment an app changes the cursor | The cursor is read ten times a second instead |
 | `SLSSetDockCursorOverride` | Keep the system cursor hidden over the Dock | The normal cursor shows over the Dock |
 | `SLSGetCursorScale` | Follow the pointer size set in Accessibility | The size setting is used as it is |
-| `SLSIsScreenWatcherPresent` | Leave our cursor out of screenshots but keep it in recordings and screen sharing | Our cursor also shows in screenshots |
+| `SLSIsScreenWatcherPresent` | Ask compatible screenshot tools to omit the cursor outside recordings and screen sharing | Our cursor can also show in screenshots |
 
 It steps aside whenever the system is in front (lock screen, screensaver, password and permission prompts), which
 it notices through an undocumented session key and notifications. A separate watchdog thread gives the normal
@@ -119,5 +125,11 @@ muovi, schizza quando fai clic e prende la forma giusta su testo, link e bordi d
 trascina **LiquidMouse** in **Applicazioni** e aprilo. La prima volta macOS lo blocca perché non è notarizzato:
 apri **Impostazioni di Sistema → Privacy e sicurezza**, premi **Apri comunque** e conferma. Le impostazioni sono
 nella goccia nella barra dei menu, e l'interfaccia è in italiano se il Mac è in italiano.
+
+LiquidMouse si mette in pausa quando Colorimetro Digitale è in primo piano o rileva la pipetta di macOS.
+Chiede a macOS di escludere il cursore dalle schermate. Durante la registrazione o la condivisione dello
+schermo, il cursore resta visibile con un piccolo punto trasparente sulla punta. Ferma il mouse un istante
+prima del prelievo. Se la pipetta fa la media di più pixel, congela lo schermo o include il cursore,
+fai clic destro sulla goccia prima di aprirla. Ripeti per riattivare il cursore.
 
 Segnalazioni e proposte sono benvenute anche in italiano nelle [Issues](../../issues/new/choose).

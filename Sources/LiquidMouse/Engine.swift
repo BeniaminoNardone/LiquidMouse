@@ -67,6 +67,7 @@ final class Engine: NSObject {
     var currentSystemCursor: () -> NSCursor? = { NSCursor.currentSystem }
     var systemCursorSeed: () -> Int32? = { WindowServer.cursorSeed }
     var frontApplicationIsGame: () -> Bool = { SystemState.frontAppIsGame() }
+    var colorSamplerIsVisible: @Sendable (CGWindowID) -> Bool = { SystemState.colorSamplerIsVisible(above: $0) }
     var frontApplicationIdentifier: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     /// Tests run with this off: unattended, they must not leave the user without a cursor.
     var hidesSystemCursor = true
@@ -80,7 +81,7 @@ final class Engine: NSObject {
     private var reader = CursorReader(scale: 2)
     private var readerScale: CGFloat = 2
     private var context = CursorContext.pointer
-    /// Unknown (or unreadable) cursors belong to the app that supplied them.
+    /// Custom, invisible and unreadable cursors belong to the app that supplied them.
     private(set) var isPassingThrough = false
     private var reportedCursors: Set<String> = []
     private var systemCursorWasShown = false
@@ -123,6 +124,8 @@ final class Engine: NSObject {
     /// Games keep their own cursor, including in menus. This is temporary; it never changes the enabled setting.
     private(set) var isGameInFront = false
     private(set) var isPausedForApplication = false
+    private var samplerVisible = false
+    private var samplerCheckPending = false
     private var lastAwayCheck: CFTimeInterval = 0
     /// What the screensaver's notifications last said.
     private var screensaverStarted = false
@@ -271,6 +274,9 @@ final class Engine: NSObject {
     /// Starts or stops everything to match whether the cursor should be drawn: on, supported, and the system not in
     /// front. Also run after every rebuild of the displays, which replaces the frame loop.
     private func applyRunState() {
+        if !isEnabled {
+            samplerVisible = false
+        }
         isGameInFront = frontApplicationIsGame()
         isPausedForApplication = isGameInFront || frontApplicationIsExcluded()
         let running = isEnabled && isSupported && !isAway && !isPausedForApplication
@@ -307,7 +313,8 @@ final class Engine: NSObject {
         heartbeat = nil
         if isEnabled, isSupported {
             // While away it only looks, once a second, for the user to come back.
-            let timer = Timer(timeInterval: isAway || isPausedForApplication ? 1 : 0.1, repeats: true) { [weak self] _ in
+            let slow = isAway || (isPausedForApplication && !samplerVisible)
+            let timer = Timer(timeInterval: slow ? 1 : 0.1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.checkPulse() }
             }
             // Common modes, so it keeps beating while a menu or a drag holds the run loop.
@@ -344,6 +351,7 @@ final class Engine: NSObject {
         if foregroundPolicyChanged() {
             applyRunState()
         }
+        checkColorSampler()
         guard isRunning else { return }
         hider.beat()
         // Content may change beneath a stationary pointer without changing the system cursor image.
@@ -430,8 +438,32 @@ final class Engine: NSObject {
     }
 
     private func frontApplicationIsExcluded() -> Bool {
-        guard !settings.excludedApplicationIDs.isEmpty, let id = frontApplicationIdentifier() else { return false }
-        return settings.excludedApplicationIDs.contains(id)
+        if samplerVisible { return true }
+        guard let id = frontApplicationIdentifier() else { return false }
+        return SystemState.usesColorSampler(id) || settings.excludedApplicationIDs.contains(id)
+    }
+
+    /// An editor can open the loupe without a recent mouse or key event. Check on the existing
+    /// heartbeat, off the frame loop. Only windows above the cursor matter while it is on screen.
+    private func checkColorSampler() {
+        guard !isAway, !samplerCheckPending, isRunning || samplerVisible else { return }
+        let window = displays.first(where: { $0.overlay.isVisible }).map { CGWindowID($0.overlay.windowNumber) }
+            ?? kCGNullWindowID
+        samplerCheckPending = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, colorSamplerIsVisible] in
+            let visible = colorSamplerIsVisible(window)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.samplerCheckPending = false
+                if self.isEnabled, !self.isAway { self.setSamplerVisible(visible) }
+            }
+        }
+    }
+
+    func setSamplerVisible(_ visible: Bool) {
+        guard samplerVisible != visible else { return }
+        samplerVisible = visible
+        applyRunState()
     }
 
     private func foregroundPolicyChanged() -> Bool {
@@ -512,6 +544,15 @@ final class Engine: NSObject {
         let dt = lastTick.map { start - $0 } ?? 0
         lastTick = start
         let pressed = isButtonPressed()
+        if body.wasPressed && !pressed {
+            // The loupe appears a few frames after mouse-up. It can take its first sample
+            // before the next heartbeat, especially when the pointer moves immediately.
+            for delay in [0.025, 0.060] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.checkColorSampler()
+                }
+            }
+        }
         if location != lastLocation || pressed {
             lastInput = start
             hider.noteActivity()
@@ -633,7 +674,9 @@ final class Engine: NSObject {
     }
 
     private func updateCursorOwnership() {
-        let passThrough = context == .other
+        // A picker can hide the pointer and draw its own loupe. Waiting for the liquid body to
+        // drain away would leave its first samples tinted, even after the pointer has stopped.
+        let passThrough = context == .other || context == .hidden
         guard passThrough != isPassingThrough else { return }
         // Remove every overlay before giving back the real cursor, including the screen just left.
         displays.forEach { $0.overlay.clear() }

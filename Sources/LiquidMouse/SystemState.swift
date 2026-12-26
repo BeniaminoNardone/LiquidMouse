@@ -29,6 +29,26 @@ enum SystemState {
             || category.hasPrefix("public.app-category.") && category.hasSuffix("-games")
     }
 
+    /// These tools magnify an area, not just the pixel at the hot spot.
+    static func usesColorSampler(_ id: String) -> Bool {
+        id == "com.apple.DigitalColorMeter" || id == "com.apple.appkit.xpc.ColorSampler"
+    }
+
+    /// AppKit's sampler can put its loupe over another app without activating a new foreground app.
+    /// Its helper can stay alive between samples. Only look for its on-screen window, never its title.
+    nonisolated static func colorSamplerIsVisible(above cursor: CGWindowID = kCGNullWindowID) -> Bool {
+        // When the loupe is active we order the overlay out, so there is no reference window.
+        let scope: CGWindowListOption = cursor == kCGNullWindowID ? .optionOnScreenOnly : .optionOnScreenAboveWindow
+        guard let windows = CGWindowListCopyWindowInfo([scope, .excludeDesktopElements], cursor) as? [[String: Any]]
+        else { return false }
+        return windows.contains(where: isColorSamplerWindow)
+    }
+
+    nonisolated static func isColorSamplerWindow(_ window: [String: Any]) -> Bool {
+        window[kCGWindowOwnerName as String] as? String == "ColorSampler"
+            && (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
+    }
+
     /// System apps whose only window is a prompt to answer: a permission, a password, a downloaded app's first
     /// launch. They are drawn above every window, ours included, so while one is in front the real cursor takes over.
     private static let prompts: Set<String> = [

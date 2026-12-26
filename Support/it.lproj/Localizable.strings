@@ -1,6 +1,9 @@
 /* Italian. Keys are the English texts in the code. */
 
 "Liquid cursor" = "Cursore liquido";
+"Resume LiquidMouse" = "Riattiva LiquidMouse";
+"Right-click to resume LiquidMouse" = "Fai clic destro per riattivare LiquidMouse";
+"Right-click to pause LiquidMouse" = "Fai clic destro per mettere in pausa LiquidMouse";
 "This version of macOS no longer offers the calls LiquidMouse needs." = "Questa versione di macOS non offre più le funzioni che servono a LiquidMouse.";
 
 "Appearance" = "Aspetto";
@@ -41,7 +44,7 @@
 "Use original cursor" = "Usa il cursore originale";
 "Add app…" = "Aggiungi app…";
 "Remove exclusion" = "Rimuovi esclusione";
-"Games are detected automatically. Add any other apps that should keep their own cursor." = "I giochi vengono riconosciuti automaticamente. Aggiungi altre app in cui mantenere il cursore originale.";
+"Games and Digital Color Meter keep their own cursor. For area samples, right-click the menu bar drop to pause or resume." = "I giochi e Colorimetro Digitale mantengono il cursore originale. Per campionare un’area, fai clic destro sulla goccia nella barra dei menu per mettere in pausa o riattivare LiquidMouse.";
 "Buttons and links are recognized even where the app keeps the arrow." = "Riconosce pulsanti e link anche dove l'app non cambia cursore.";
 "To recognize buttons, LiquidMouse needs the Accessibility permission." = "Per riconoscere i pulsanti serve il permesso Accessibilità per LiquidMouse.";
 "Open System Settings" = "Apri le Impostazioni";

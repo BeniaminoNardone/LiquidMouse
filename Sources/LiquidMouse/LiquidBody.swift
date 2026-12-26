@@ -134,7 +134,7 @@ struct LiquidBody {
 
     /// Pointer speed in points per second, smoothed over a few frames.
     private var speed = 0.0
-    private var wasPressed = false
+    private(set) var wasPressed = false
 
     init(at point: SIMD2<Double>) {
         head = point

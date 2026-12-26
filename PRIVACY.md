@@ -8,6 +8,8 @@ What it reads while it runs:
   hide while you type. Never which keys.
 - **The system cursor and the app in front**: to pick the shape to draw and to step aside for games, full-screen
   apps and the apps you choose.
+- **Visible windows**: their owners and geometry help detect the macOS color sampler and full-screen apps.
+  LiquidMouse never captures the screen or reads window titles.
 - **With the Accessibility permission only**: what kind of element is under the pointer (a button, a link). Never
   its text or content. You can revoke the permission at any time and LiquidMouse keeps working without it.
 

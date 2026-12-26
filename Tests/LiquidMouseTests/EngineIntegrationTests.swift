@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 import Testing
 @testable import LiquidMouse
 
@@ -70,6 +71,110 @@ import Testing
         #expect(!engine.isPausedForApplication)
         #expect(!engine.isEnabled)
         #expect(!NSApp.windows.contains { $0 is OverlayWindow && $0.isVisible })
+    }
+
+    @Test func digitalColorMeterPausesTheEngineOnlyWhileInFront() {
+        _ = NSApplication.shared
+        let engine = Engine()
+        defer { engine.isEnabled = false }
+        engine.hidesSystemCursor = false
+        engine.frontApplicationIsGame = { false }
+        var front = "com.example.editor"
+        engine.frontApplicationIdentifier = { front }
+        engine.isEnabled = true
+
+        func activate(_ id: String) {
+            front = id
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification,
+                                                       object: nil)
+        }
+
+        #expect(!engine.isPausedForApplication)
+        activate("com.apple.DigitalColorMeter")
+        #expect(engine.isPausedForApplication)
+        #expect(!NSApp.windows.contains { $0 is OverlayWindow && $0.isVisible })
+        #expect(engine.settings.excludedApplicationIDs.isEmpty)
+        activate("com.example.editor")
+        #expect(!engine.isPausedForApplication)
+        #expect(engine.isEnabled)
+    }
+
+    @Test func heartbeatDetectsLoupeAndResumesWithoutWaitingForInput() async throws {
+        _ = NSApplication.shared
+        let engine = Engine()
+        defer { engine.isEnabled = false }
+        engine.hidesSystemCursor = false
+        engine.frontApplicationIsGame = { false }
+        engine.frontApplicationIdentifier = { "com.example.editor" }
+        let loupe = Atomic<Bool>(false)
+        engine.colorSamplerIsVisible = { _ in loupe.load(ordering: .relaxed) }
+        engine.isEnabled = true
+        // Yield the main queue so the background window check can deliver its result.
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(!engine.isPausedForApplication)
+        let overlay = try #require(NSApp.windows.first { $0 is OverlayWindow && $0.isVisible })
+        let id = CGWindowID(overlay.windowNumber)
+        // isVisible becomes false at the start of an order-out animation. Check the actual screen list.
+        func stillOnScreen() throws -> Bool {
+            let windows = try #require(CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                as? [[String: Any]])
+            return windows.contains { $0[kCGWindowNumber as String] as? CGWindowID == id }
+        }
+        #expect(try stillOnScreen())
+        loupe.store(true, ordering: .relaxed)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(engine.isPausedForApplication)
+        #expect(try !stillOnScreen())
+        loupe.store(false, ordering: .relaxed)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!engine.isPausedForApplication)
+        #expect(try stillOnScreen())
+    }
+
+    @Test func systemLoupeCanComeAndGoInsideAnEditor() {
+        _ = NSApplication.shared
+        let engine = Engine()
+        defer { engine.isEnabled = false }
+        engine.hidesSystemCursor = false
+        engine.frontApplicationIsGame = { false }
+        engine.frontApplicationIdentifier = { "com.example.editor" }
+        engine.isEnabled = true
+        engine.setSamplerVisible(true)
+        #expect(engine.isPausedForApplication)
+        #expect(!NSApp.windows.contains { $0 is OverlayWindow && $0.isVisible })
+        engine.setSamplerVisible(false)
+        #expect(!engine.isPausedForApplication)
+
+        engine.setSamplerVisible(true)
+        engine.settings.excludedApplicationIDs = ["com.example.editor"]
+        engine.setSamplerVisible(false)
+        #expect(engine.isPausedForApplication)
+        engine.settings.excludedApplicationIDs = []
+        engine.setSamplerVisible(true)
+        engine.isEnabled = false
+        engine.setSamplerVisible(false)
+        #expect(!engine.isEnabled)
+        #expect(!engine.isPausedForApplication)
+    }
+
+    @Test func temporaryPauseDoesNotChangeTheSavedPreference() {
+        _ = NSApplication.shared
+        let engine = Engine()
+        defer { engine.isEnabled = false }
+        engine.hidesSystemCursor = false
+        engine.frontApplicationIsGame = { false }
+        engine.frontApplicationIdentifier = { nil }
+        let saved = SettingsStore.isEnabled
+        let model = SettingsModel(engine: engine)
+        model.togglePause()
+        #expect(!engine.isEnabled)
+        #expect(model.isTemporarilyPaused == saved)
+        #expect(model.isEnabled == saved)
+        #expect(SettingsStore.isEnabled == saved)
+        model.togglePause()
+        #expect(!model.isTemporarilyPaused)
+        #expect(engine.isEnabled == saved)
+        #expect(SettingsStore.isEnabled == saved)
     }
 
     @Test func unknownCursorsPassThroughAndKnownCursorsResumeWhileStationary() throws {

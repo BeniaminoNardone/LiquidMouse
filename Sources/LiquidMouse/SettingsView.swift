@@ -10,10 +10,20 @@ final class SettingsModel {
     @ObservationIgnored private let engine: Engine
     var isEnabled: Bool {
         didSet {
+            isTemporarilyPaused = false
             engine.isEnabled = isEnabled
             SettingsStore.isEnabled = isEnabled
         }
     }
+    /// A pause for area samplers lasts across app changes, but never changes the saved preference.
+    private(set) var isTemporarilyPaused = false
+
+    func togglePause() {
+        guard isEnabled else { return }
+        isTemporarilyPaused.toggle()
+        engine.isEnabled = !isTemporarilyPaused
+    }
+
     var settings: Engine.Settings {
         didSet {
             engine.settings = settings
@@ -111,8 +121,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Liquid cursor", isOn: $model.isEnabled)
-                    .disabled(!model.isSupported)
+                if model.isTemporarilyPaused {
+                    Button("Resume LiquidMouse") { model.togglePause() }
+                } else {
+                    Toggle("Liquid cursor", isOn: $model.isEnabled)
+                        .disabled(!model.isSupported)
+                }
                 if !model.isSupported {
                     Text("This version of macOS no longer offers the calls LiquidMouse needs.")
                         .font(.callout)
@@ -209,7 +223,7 @@ struct SettingsView: View {
             } header: {
                 Text("Use original cursor")
             } footer: {
-                Text("Games are detected automatically. Add any other apps that should keep their own cursor.")
+                Text("Games and Digital Color Meter keep their own cursor. For area samples, right-click the menu bar drop to pause or resume.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

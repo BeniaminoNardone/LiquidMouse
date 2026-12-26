@@ -41,29 +41,15 @@ final class OverlayWindow: NSWindow {
     static func extent(reach: CGFloat) -> CGFloat {
         max(reach, solidRadius) + 16
     }
-    /// Layers are redrawn every frame: implicit animations would smear them.
-    private static let noAnimations: [String: any CAAction] = [
-        "position": NSNull(), "bounds": NSNull(), "path": NSNull(), "shadowPath": NSNull(), "hidden": NSNull(),
-        "opacity": NSNull(), "locations": NSNull(),
-    ]
 
-    /// Holds the liquid body, with its origin on the pointer.
-    private let bodyLayer = CALayer()
-    /// A slightly larger copy of the body underneath it, in the opposite shade, so the body stays visible on content
-    /// of its own shade.
-    private let rimLayer = CAShapeLayer()
-    private let fillLayer = CAShapeLayer()
-    private let fade = CAGradientLayer()
-    /// The drops of a press, painted like the body but outside it too: they fly on from where the press was, so they
-    /// can end up far from the pointer.
-    private let splashRimLayer = CAShapeLayer()
-    private let splashFillLayer = CAShapeLayer()
-    private var drawnShape: LiquidBody.Shape?
-    private var drawnLook: BodyLook?
-    private var drawnPosition: CGPoint?
+    private let artwork = CursorArtwork()
+    private var isCapturable: Bool?
 
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        // AppKit otherwise fades the last frame for about a quarter second after orderOut.
+        // A sampler can pick up that faint image even after the layer has been cleared.
+        animationBehavior = .none
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -78,41 +64,17 @@ final class OverlayWindow: NSWindow {
         content.wantsLayer = true
         contentView = content
 
-        rimLayer.shadowColor = CGColor(gray: 0, alpha: 1)
-        rimLayer.shadowRadius = Self.shadowRadius
-        rimLayer.shadowOffset = CGSize(width: 0, height: -1)
-        bodyLayer.opacity = Self.bodyOpacity
-        fade.type = .radial
-        fade.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-        fade.startPoint = CGPoint(x: 0.5, y: 0.5)
-        fade.endPoint = CGPoint(x: 1, y: 1)
-
-        splashRimLayer.shadowColor = CGColor(gray: 0, alpha: 1)
-        splashRimLayer.shadowRadius = Self.shadowRadius
-        splashRimLayer.shadowOffset = CGSize(width: 0, height: -1)
-        for layer in layers {
-            layer.actions = Self.noAnimations
-        }
-        bodyLayer.isHidden = true
-        bodyLayer.addSublayer(rimLayer)
-        bodyLayer.addSublayer(fillLayer)
-        bodyLayer.mask = fade
-        content.layer?.addSublayer(bodyLayer)
-        // Above the body, so the dot's rim does not show as a ring in the middle of the splash.
-        content.layer?.addSublayer(splashRimLayer)
-        content.layer?.addSublayer(splashFillLayer)
+        content.layer?.addSublayer(artwork.layer)
         place(on: screen)
     }
 
-    private var layers: [CALayer] { [bodyLayer, rimLayer, fillLayer, fade, splashRimLayer, splashFillLayer] }
-
-    /// Left out of screenshots, as the system's cursor is, but kept in recordings and screen sharing, where the
-    /// system's cursor shows too.
+    /// Ask compatible tools to omit the window outside recordings. During a recording only the sample
+    /// cell needs to be clear. Remember our request since the sharingType getter can return .none.
     func setCapturable(_ capturable: Bool) {
-        let sharing: NSWindow.SharingType = capturable ? .readOnly : .none
-        if sharingType != sharing {
-            sharingType = sharing
-        }
+        guard isCapturable != capturable else { return }
+        isCapturable = capturable
+        artwork.protectsSample = capturable
+        sharingType = capturable ? .readOnly : .none
     }
 
     /// Puts the window back on every Space when it is shown but missing from the current one, and returns whether
@@ -134,51 +96,166 @@ final class OverlayWindow: NSWindow {
         if frame != screen.frame {
             setFrame(screen.frame, display: false)
         }
-        // Layers added by hand do not follow the screen's resolution on their own.
-        for layer in layers {
-            layer.contentsScale = screen.backingScaleFactor
-        }
+        artwork.setScale(screen.backingScaleFactor)
         clear()
     }
 
-    /// Draws the body with its origin at `point`, given in global screen coordinates.
-    /// `reach` is how far from the pointer the body can extend. Returns whether anything changed on screen.
     @discardableResult
     func drawBody(_ shape: LiquidBody.Shape, at point: CGPoint, reach: CGFloat, look: BodyLook) -> Bool {
-        let position = pixelAligned(CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
-        guard shape != drawnShape || look != drawnLook || position != drawnPosition || bodyLayer.isHidden
-                || bodyLayer.bounds.width != 2 * Self.extent(reach: reach)
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        return artwork.drawBody(shape, at: local, reach: reach, look: look, screenSize: frame.size)
+    }
+
+    @discardableResult
+    func clear() -> Bool { artwork.clear() }
+}
+
+/// The complete cursor in coordinates local to a screen. Keep the hot spot clear in the final composite:
+/// cutting the fill alone would leave the rim, shadow, trail or a drop from the previous click over the sample.
+final class CursorArtwork {
+    let layer = CALayer()
+    private let cutout = CAShapeLayer()
+    /// Layers are redrawn every frame: implicit animations would smear them.
+    private static let noAnimations: [String: any CAAction] = [
+        "position": NSNull(), "bounds": NSNull(), "path": NSNull(), "shadowPath": NSNull(), "hidden": NSNull(),
+        "opacity": NSNull(), "locations": NSNull(),
+    ]
+
+    /// Holds the liquid body, with its origin on the pointer.
+    private let bodyLayer = CALayer()
+    /// A slightly larger copy of the body underneath it, in the opposite shade, so the body stays visible on content
+    /// of its own shade.
+    private let rimLayer = CAShapeLayer()
+    private let fillLayer = CAShapeLayer()
+    private let fade = CAGradientLayer()
+    /// The drops of a press, painted like the body but outside it too: they fly on from where the press was, so they
+    /// can end up far from the pointer.
+    private let splashRimLayer = CAShapeLayer()
+    private let splashFillLayer = CAShapeLayer()
+    private var drawnShape: LiquidBody.Shape?
+    private var drawnLook: BodyLook?
+    private var drawnPosition: CGPoint?
+    private var drawnSample: CGRect?
+
+    init() {
+        rimLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        rimLayer.shadowRadius = OverlayWindow.shadowRadius
+        rimLayer.shadowOffset = CGSize(width: 0, height: -1)
+        bodyLayer.opacity = OverlayWindow.bodyOpacity
+        fade.type = .radial
+        fade.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
+        fade.startPoint = CGPoint(x: 0.5, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 1)
+
+        splashRimLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        splashRimLayer.shadowRadius = OverlayWindow.shadowRadius
+        splashRimLayer.shadowOffset = CGSize(width: 0, height: -1)
+        for layer in layers {
+            layer.actions = Self.noAnimations
+        }
+        layer.isHidden = true
+        cutout.fillRule = .evenOdd
+        layer.mask = cutout
+        bodyLayer.addSublayer(rimLayer)
+        bodyLayer.addSublayer(fillLayer)
+        bodyLayer.mask = fade
+        layer.addSublayer(bodyLayer)
+        // Above the body, so the dot's rim does not show as a ring in the middle of the splash.
+        layer.addSublayer(splashRimLayer)
+        layer.addSublayer(splashFillLayer)
+    }
+
+    private var layers: [CALayer] {
+        [layer, cutout, bodyLayer, rimLayer, fillLayer, fade, splashRimLayer, splashFillLayer]
+    }
+
+    /// Update the stationary cursor too, without waiting for a mouse move to redraw the shape.
+    var protectsSample: Bool {
+        get { layer.mask != nil }
+        set {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.mask = newValue ? cutout : nil
+            CATransaction.commit()
+        }
+    }
+
+    func setScale(_ scale: CGFloat) {
+        guard scale != layer.contentsScale else { return }
+        for item in layers { item.contentsScale = scale }
+        // A window can be reused on a display with a different scale while the pointer is stationary.
+        cutout.path = nil
+        drawnPosition = nil
+    }
+
+    /// Draws the body with its origin at `point`, given in local screen coordinates.
+    /// `reach` is how far from the pointer the body can extend. Returns whether anything changed on screen.
+    @discardableResult
+    func drawBody(_ shape: LiquidBody.Shape, at point: CGPoint, reach: CGFloat, look: BodyLook,
+                  screenSize: CGSize) -> Bool {
+        let scale = layer.contentsScale
+        let position = CGPoint(x: (point.x * scale).rounded() / scale, y: (point.y * scale).rounded() / scale)
+        // Clear the one-point cell containing the click: one pixel at 1×, four at 2×. Quartz counts
+        // down from the top, so an exact y boundary belongs to the cell below it in AppKit. Use the
+        // actual point before snapping the drawing, and keep the last cell on screen at the edges.
+        let x = min(max(floor(point.x), 0), screenSize.width - 1)
+        let y = min(max(ceil(point.y) - 1, 0), screenSize.height - 1)
+        let sample = CGRect(x: x - position.x, y: y - position.y, width: 1, height: 1)
+        guard shape != drawnShape || look != drawnLook || position != drawnPosition || layer.isHidden
+                || drawnSample != sample
+                || bodyLayer.bounds.width != 2 * OverlayWindow.extent(reach: reach)
         else { return false }
         if look != drawnLook {
             paint(look)
         }
-        let extent = Self.extent(reach: reach)
+        let extent = OverlayWindow.extent(reach: reach)
         if bodyLayer.bounds.width != 2 * extent {
             // Centring the bounds on zero puts the layer's origin, and so the shape's, on the pointer.
             bodyLayer.bounds = CGRect(x: -extent, y: -extent, width: 2 * extent, height: 2 * extent)
             fade.frame = bodyLayer.bounds
-            fade.locations = [0, NSNumber(value: Double(Self.solidRadius / extent)), 1]
+            fade.locations = [0, NSNumber(value: Double(OverlayWindow.solidRadius / extent)), 1]
         }
         if shape != drawnShape {
-            let rim = shape.path(grownBy: Self.rimWidth)
+            let rim = shape.path(grownBy: OverlayWindow.rimWidth)
             rimLayer.path = rim
             rimLayer.shadowPath = rim
             fillLayer.path = shape.path(grownBy: 0)
             let splash = LiquidBody.Shape(strokes: shape.splash)
-            let splashRim = splash.path(grownBy: Self.rimWidth)
+            let splashRim = splash.path(grownBy: OverlayWindow.rimWidth)
             splashRimLayer.path = splashRim
             splashRimLayer.shadowPath = splashRim
             splashFillLayer.path = splash.path(grownBy: 0)
             drawnShape = shape
         }
-        bodyLayer.position = position
-        splashRimLayer.position = position
-        splashFillLayer.position = position
-        splashRimLayer.isHidden = false
-        splashFillLayer.isHidden = false
+        positionArtwork(at: position, sample: sample, hasSplash: !shape.splash.isEmpty)
         drawnPosition = position
-        bodyLayer.isHidden = false
+        layer.isHidden = false
         return true
+    }
+
+    /// Keep the extra mask close to the visible ink, even with a long trail setting. A drop can travel
+    /// beyond the body. Round out in steps so movement rarely changes the mask or its backing size.
+    private func positionArtwork(at position: CGPoint, sample: CGRect, hasSplash: Bool) {
+        var ink = rimLayer.path?.boundingBox ?? .null
+        if hasSplash, let splash = splashRimLayer.path {
+            ink = ink.union(splash.boundingBox)
+        }
+        let padding = (4 * OverlayWindow.shadowRadius + 1).rounded(.up)
+        let step: CGFloat = 32
+        let area = ink.union(.zero).insetBy(dx: -padding, dy: -padding)
+        let bounds = area.applying(CGAffineTransform(scaleX: 1 / step, y: 1 / step)).integral
+            .applying(CGAffineTransform(scaleX: step, y: step))
+        if layer.bounds != bounds || drawnSample != sample || cutout.path == nil {
+            layer.bounds = bounds
+            cutout.bounds = bounds
+            cutout.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let path = CGMutablePath()
+            path.addRect(bounds)
+            path.addRect(sample)
+            drawnSample = sample
+            cutout.path = path
+        }
+        layer.position = CGPoint(x: position.x + bounds.midX, y: position.y + bounds.midY)
     }
 
     private func paint(_ look: BodyLook) {
@@ -194,15 +271,8 @@ final class OverlayWindow: NSWindow {
     /// Returns whether anything changed on screen.
     @discardableResult
     func clear() -> Bool {
-        guard !bodyLayer.isHidden else { return false }
-        bodyLayer.isHidden = true
-        splashRimLayer.isHidden = true
-        splashFillLayer.isHidden = true
+        guard !layer.isHidden else { return false }
+        layer.isHidden = true
         return true
-    }
-
-    private func pixelAligned(_ point: CGPoint) -> CGPoint {
-        let scale = backingScaleFactor
-        return CGPoint(x: (point.x * scale).rounded() / scale, y: (point.y * scale).rounded() / scale)
     }
 }

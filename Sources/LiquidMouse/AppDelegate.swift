@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
         // At the press, as the system's own menu bar items do, not at the release.
-        item.button?.sendAction(on: [.leftMouseDown])
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         statusItem = item
         showWhetherEnabled()
 
@@ -69,7 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The icon in the menu bar is the app's drop, full while the liquid cursor is on and hollow while it is off.
     private func showWhetherEnabled() {
         withObservationTracking {
-            statusItem?.button?.image = Self.menuBarIcon(filled: model.isEnabled)
+            let paused = model.isTemporarilyPaused
+            statusItem?.button?.image = Self.menuBarIcon(filled: model.isEnabled && !paused)
+            statusItem?.button?.toolTip = if paused {
+                String(localized: "Right-click to resume LiquidMouse")
+            } else if model.isEnabled {
+                String(localized: "Right-click to pause LiquidMouse")
+            } else {
+                String(localized: "LiquidMouse, off")
+            }
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.showWhetherEnabled() }
         }
@@ -117,6 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePopover(_ sender: Any?) {
+        if let event = NSApp.currentEvent, model.isEnabled,
+           event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
+            if popover.isShown { popover.close() }
+            model.togglePause()
+            return
+        }
         if popover.isShown {
             popover.close()
         } else {
